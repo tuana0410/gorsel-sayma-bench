@@ -1,0 +1,4 @@
+# Gizli set: soru metni + cevap anahtarı + ham gözlemler. GitHub'a GİTMEZ, yalnızca HF gated dataset'e.
+gizli/
+gorseller/
+__pycache__/
