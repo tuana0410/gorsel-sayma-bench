@@ -19,6 +19,16 @@ def oku(yol):
         return list(csv.DictReader(f))
 
 
+def tekrarsiz(satirlar):
+    """Aynı model aynı soruyu iki kez cevapladıysa (iki pencerede aynı model çalıştıysa) ilkini tutar."""
+    gorulen, kalan = set(), []
+    for r in satirlar:
+        k = (r["model"], r["soru_id"])
+        if k not in gorulen:
+            gorulen.add(k); kalan.append(r)
+    return kalan
+
+
 def tr_kucuk(s):
     """Türkçe-duyarlı küçük harf: İ→i, I→ı. Böylece 'ISTANBUL' ≠ 'İSTANBUL' kalır."""
     s = unicodedata.normalize("NFC", s.strip())
@@ -69,11 +79,16 @@ def puanla(soru, cevap, elle_puan=""):
     if tur == "sayisal":
         n = sayi_ayikla(cevap)
         return 1.0 if n is not None and n == int(soru["dogru_cevap"]) else 0.0
-    # tam_eslesme: cevap ya birebir aynı ya da doğru cevabı ayrı bir ifade olarak içeriyor
+    # tam_eslesme: cevap ya birebir aynı ya da doğru cevabı bir kelimenin BAŞINDA içeriyor.
+    # Türkçe ek alır: "mavi" → "mavidir", "sol" → "solunda", "bebek arabası" → "bebek arabasını".
+    # Kelimenin ortasında geçmesi sayılmaz ("sol" ≠ "konsol"). 3 harften kısa cevaplarda ek kabul edilmez.
     t = tr_kucuk(cevap)
     for a in soru["dogru_cevap"].split("|"):
         a = tr_kucuk(a)
-        if t == a or re.search(rf"(?<!\w){re.escape(a)}(?!\w)", t):
+        if not a:
+            continue
+        son = r"\w*" if len(a) >= 3 else r"(?!\w)"
+        if t == a or re.search(rf"(?<!\w){re.escape(a)}{son}", t):
             return 1.0
     return 0.0
 

@@ -27,8 +27,31 @@ SATIRLAR = [
     ("", "Zor", "zorluk 3", "zorluk3"),
     ("Soru kaynağı", "kaynak = insan", "", "insan"),
     ("", "kaynak = ai", "", "ai"),
+    ("Kapsam", "Cevaplanan soru", "toplam 193", "madde"),
 ]
 MAVI, MAVI_KENAR, GRI = "#a8d1ff", "#3b82f6", "#e5e7eb"
+
+
+KISA = {
+    "gemini-3.8-flash": "Gemini\n3.8 Flash", "gemini-3.6-flash": "Gemini\n3.6 Flash",
+    "gemini-3.5-flash-lite": "Gemini 3.5\nFlash-Lite", "gemini-3.1-flash-lite": "Gemini 3.1\nFlash-Lite",
+    "gemma-4-31b-it": "Gemma 4\n31B", "gemma-4-26b-a4b-it": "Gemma 4\n26B-A4B",
+    "ollama/qwen2.5vl:3b": "Qwen2.5-VL\n3B", "ollama/llava:7b": "LLaVA\n7B",
+    "ollama/granite3.2-vision:latest": "Granite 3.2\nVision", "ollama/moondream:latest": "Moondream",
+}
+
+
+def kisa_ad(m):
+    if m in KISA:
+        return KISA[m]
+    ad = m.removeprefix("ollama/").removesuffix(":latest")
+    return ad if len(ad) <= 12 else ad[:12] + "\n" + ad[12:24]
+
+
+def tur(m):
+    if m.startswith("ollama/"):
+        return "yerel (Ollama)"
+    return "API · açık ağırlık" if m.startswith("gemma") else "API"
 
 
 def deger(r, k):
@@ -41,9 +64,9 @@ def deger(r, k):
 def ciz(tablo, firmalar, yol, baslik):
     modeller = [r["model"] for r in tablo]
     n = len(modeller)
-    sol, grup_g, ad_g, alt_g, kol_g, sat_y = 0.0, 1.5, 2.2, 1.9, 1.35, 0.5
+    sol, grup_g, ad_g, alt_g, kol_g, sat_y = 0.0, 1.5, 2.2, 1.9, 1.25, 0.5
     toplam_g = grup_g + ad_g + alt_g + kol_g * n
-    toplam_y = sat_y * (len(SATIRLAR) + 1.6)
+    toplam_y = sat_y * (len(SATIRLAR) + 2.2)
     fig, ax = plt.subplots(figsize=(toplam_g * 0.95, toplam_y * 0.95 + 0.6))
     ax.set_xlim(0, toplam_g); ax.set_ylim(toplam_y, -0.6); ax.axis("off")
     ax.text(0, -0.35, baslik, fontsize=13, weight="bold", va="center")
@@ -53,9 +76,9 @@ def ciz(tablo, firmalar, yol, baslik):
     ax.text(grup_g, y + 0.4, "Ölçüm", fontsize=10.5, va="center")
     for j, m in enumerate(modeller):
         cx = x0 + kol_g * (j + 0.5)
-        ax.text(cx, y + 0.28, m, fontsize=9.5, ha="center", va="center", weight="bold")
-        ax.text(cx, y + 0.58, firmalar.get(m, ""), fontsize=8, ha="center", va="center", color="#6b7280")
-    y += 0.8
+        ax.text(cx, y + 0.25, kisa_ad(m), fontsize=9, ha="center", va="center", weight="bold", linespacing=1.15)
+        ax.text(cx, y + 0.68, tur(m), fontsize=7.5, ha="center", va="center", color="#6b7280")
+    y += 0.95
     ax.plot([0, toplam_g], [y, y], color="#9ca3af", lw=1)
 
     for i, (grup, ad, alt, k) in enumerate(SATIRLAR):
@@ -71,31 +94,33 @@ def ciz(tablo, firmalar, yol, baslik):
         ax.text(x0 - 0.1, y + sat_y / 2, alt, fontsize=8, va="center", ha="right", color="#6b7280")
         for j, v in enumerate(degerler):
             cx = x0 + kol_g * j
-            enmi = v is not None and en_iyi is not None and abs(v - en_iyi) < 0.05
+            enmi = k != "madde" and v is not None and en_iyi is not None and abs(v - en_iyi) < 0.05
             if enmi:
                 ax.add_patch(Rectangle((cx + 0.03, y + 0.03), kol_g - 0.06, sat_y - 0.06,
                                        facecolor=MAVI, edgecolor=MAVI_KENAR, lw=1.2))
-            ax.text(cx + kol_g / 2, y + sat_y / 2, "—" if v is None else f"{v:.1f}%",
+            ax.text(cx + kol_g / 2, y + sat_y / 2, "—" if v is None else (f"{v:.0f}" if k == "madde" else f"{v:.1f}%"),
                     fontsize=10.5, ha="center", va="center", weight="bold" if enmi else "normal")
         y += sat_y
     ax.plot([0, toplam_g], [y, y], color="#9ca3af", lw=1)
     madde = tablo[0].get("madde", "") if tablo else ""
-    ax.text(0, y + 0.35, f"Yöntem: her model aynı soruları aynı istemle yanıtladı; puanlama kodla (scripts/puanla.py). "
-            f"Mavi = satırın en iyisi. Model başına madde: {madde}.", fontsize=8, color="#6b7280", va="center")
+    ax.text(0, y + 0.3, "Mavi = satırın en iyisi. Puanlama kodla (scripts/puanla.py); her model aynı soru ve aynı istemle.",
+            fontsize=8, color="#6b7280", va="center")
+    ax.text(0, y + 0.6, "Tüm soruları bitiremeyen modellerin skoru, cevapladığı sorular üzerinden (Kapsam satırı).",
+            fontsize=8, color="#6b7280", va="center")
     fig.tight_layout()
     fig.savefig(yol.with_suffix(".png"), dpi=170, facecolor="white")
 
 
 def html_yaz(tablo, firmalar, yol, baslik):
     modeller = [r["model"] for r in tablo]
-    bas = "".join(f"<th>{html.escape(m)}<br><small>{html.escape(firmalar.get(m, ''))}</small></th>" for m in modeller)
+    bas = "".join(f"<th>{html.escape(kisa_ad(m)).replace(chr(10), '<br>')}<br><small>{tur(m)}</small></th>" for m in modeller)
     govde = []
     for grup, ad, alt, k in SATIRLAR:
         degerler = [deger(r, k) for r in tablo]
         en = max([v for v in degerler if v is not None], default=None)
         hucre = "".join(
-            f'<td class="{"best" if v is not None and en is not None and abs(v - en) < 0.05 else ""}">'
-            f'{"—" if v is None else f"{v:.1f}%"}</td>' for v in degerler)
+            f'<td class="{"best" if k != "madde" and v is not None and en is not None and abs(v - en) < 0.05 else ""}">'
+            f'{"—" if v is None else (f"{v:.0f}" if k == "madde" else f"{v:.1f}%")}</td>' for v in degerler)
         govde.append(f'<tr class="{"g" if grup else ""}"><td class="grp">{html.escape(grup)}</td>'
                      f'<td>{html.escape(ad)}</td><td class="alt">{html.escape(alt)}</td>{hucre}</tr>')
     yol.with_suffix(".html").write_text(f"""<!DOCTYPE html><html lang="tr"><meta charset="utf-8">
@@ -114,9 +139,11 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--girdi", default=str(CIKTI / "skor_tablosu.csv"))
     p.add_argument("--cikti", default=str(CIKTI / "karsilastirma"))
+    p.add_argument("--en-az", type=int, default=50, help="bundan az soru cevaplayan model tabloya girmez")
     p.add_argument("--baslik", default="Türkçe Görsel Anlama Benchmark — model karşılaştırması")
     a = p.parse_args()
-    tablo = sorted(oku(a.girdi), key=lambda r: -(deger(r, "genel") or 0))
+    tablo = [r for r in oku(a.girdi) if (deger(r, "madde") or 0) >= a.en_az]
+    tablo = sorted(tablo, key=lambda r: -(deger(r, "genel") or 0))
     try:
         firmalar = {r["model"]: r["firma"] for r in oku(MODELLER)}
     except FileNotFoundError:

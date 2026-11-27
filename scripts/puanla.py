@@ -8,10 +8,17 @@ Kullanım:  python scripts/puanla.py
 import csv
 from collections import defaultdict
 
-from ortak import CIKTI, SONUCLAR, SORULAR, oku, puanla, turkce_karakter_hatasi
+from ortak import CIKTI, SONUCLAR, SORULAR, oku, puanla, tekrarsiz, turkce_karakter_hatasi
 
 sorular = {s["id"]: s for s in oku(SORULAR)}
-satirlar = oku(SONUCLAR)
+ham = oku(SONUCLAR)
+satirlar = tekrarsiz(ham)
+eksik = [r for r in satirlar if r["soru_id"] not in sorular]
+if eksik:
+    print(f"{len(eksik)} cevap, sorular.csv'de olmayan (silinmiş) sorulara ait; puanlamaya katılmadı.")
+    satirlar = [r for r in satirlar if r["soru_id"] in sorular]
+if len(ham) != len(satirlar):
+    print(f"{len(ham) - len(satirlar)} tekrarlı satır çıkarıldı (aynı model aynı soru, ilki tutuldu).")
 CIKTI.mkdir(exist_ok=True)
 
 for r in satirlar:
@@ -48,11 +55,11 @@ with open(CIKTI / "skor_tablosu.csv", "w", newline="", encoding="utf-8") as f:
                     *[g(mz, (m, z)) for z in "123"], g(mi, (m, "insan")), g(mi, (m, "ai")), genel[m][1]])
 
 # Markdown tablo (README / HF kartı / portföy için)
-md = ["| # | Model | Genel | Sayma | Renk/Konum | Türkçe yazı | İnsan | AI |", "|---|---|---|---|---|---|---|---|"]
-for i, m in enumerate(sirali, 1):
+md = ["| # | Model | Genel | Sayma | Renk/Konum | Türkçe yazı | İnsan | AI | Soru |", "|---|---|---|---|---|---|---|---|---|"]
+for i, m in enumerate([m for m in sirali if genel[m][1] >= 50], 1):
     h = lambda t, k: f"{t[k][0]:.0f}%" if k in t else "–"
     md.append(f"| {i} | {m} | **{genel[m][0]:.0f}%** | {h(mk,(m,'sayma'))} | {h(mk,(m,'renk_konum'))} | "
-              f"{h(mk,(m,'turkce_yazi'))} | {h(mi,(m,'insan'))} | {h(mi,(m,'ai'))} |")
+              f"{h(mk,(m,'turkce_yazi'))} | {h(mi,(m,'insan'))} | {h(mi,(m,'ai'))} | {genel[m][1]} |")
 (CIKTI / "skor_tablosu.md").write_text("\n".join(md) + "\n", encoding="utf-8")
 
 # Türkçe karakter teşhisi: yazı yanlış ama yalnızca ş/ğ/ı/İ yüzünden

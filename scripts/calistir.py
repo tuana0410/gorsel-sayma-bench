@@ -36,18 +36,20 @@ SAGLAYICI = {
     "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),        # yalnız ':free' biten modeller ücretsiz
     "mistral": ("https://api.mistral.ai/v1", "MISTRAL_API_KEY"),                  # Free mode, telefon doğrulaması
     "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),  # AI Studio ücretsiz katman
+    "ollama": ("http://localhost:11434/v1", None),                               # kendi bilgisayarın, anahtar yok
 }
 API, ANAHTAR = SAGLAYICI["openrouter"]
 ALANLAR = ["soru_id", "model", "cevap", "dogru_mu", "sure_sn", "tahmini_maliyet", "not", "elle_puan"]
 
 
 def istek(yol, veri=None, zaman=600):
-    anahtar = os.environ.get(ANAHTAR)
-    if not anahtar:
-        raise SystemExit(f"{ANAHTAR} tanımlı değil (dosyanın başındaki kuruluma bak).")
-    req = urllib.request.Request(API + yol, data=json.dumps(veri).encode() if veri else None,
-                                 headers={"Authorization": f"Bearer {anahtar}",
-                                          "Content-Type": "application/json"})
+    basliklar = {"Content-Type": "application/json"}
+    if ANAHTAR:
+        anahtar = os.environ.get(ANAHTAR)
+        if not anahtar:
+            raise SystemExit(f"{ANAHTAR} tanımlı değil (dosyanın başındaki kuruluma bak).")
+        basliklar["Authorization"] = f"Bearer {anahtar}"
+    req = urllib.request.Request(API + yol, data=json.dumps(veri).encode() if veri else None, headers=basliklar)
     with urllib.request.urlopen(req, timeout=zaman) as r:
         ham = r.read()
     try:
@@ -140,20 +142,21 @@ def main():
                 continue
             secim = y["choices"][0]
             metin = (secim["message"].get("content") or "")
-            if secim.get("finish_reason") == "length":
-                raise SystemExit(f"{gorsel}: cevap yarıda kesildi (token sınırı). Bu fotoğraf kaydedilmedi; bana haber ver.")
+            kesildi = secim.get("finish_reason") == "length"
+            if kesildi:  # model sınır içinde bitiremedi: verebildiği cevaplar puanlanır, gerisi boş = yanlış
+                print(f"  ! {gorsel}: cevap token sınırında kesildi, verilen kadarı kaydediliyor")
             if a.dene:
                 print(f"  {gorsel}: {len(qs)} soru · {sure:.1f} sn\n\n--- Modelin ham cevabı ---\n{metin}")
                 print("\n(Deneme kaydedilmedi. Düzgünse --dene olmadan çalıştır.)")
                 return
             maliyet = float((y.get("usage") or {}).get("cost") or 0)
-            cevap = ayristir(metin)
+            cevap = ayristir(metin, len(qs))
             for k, s in enumerate(qs, 1):
                 c = cevap.get(str(k), "")
                 p = puanla(s, c)
                 w.writerow({"soru_id": s["id"], "model": a.model, "cevap": c, "dogru_mu": f"{p:.2f}",
                             "sure_sn": f"{sure / len(qs):.2f}", "tahmini_maliyet": f"{maliyet / len(qs):.6f}",
-                            "not": f"{a.saglayici} · temperature=0", "elle_puan": ""})
+                            "not": f"{a.saglayici} · temperature=0" + (" · token sınırında kesildi" if kesildi else ""), "elle_puan": ""})
                 top_dogru += p; top_adet += 1
             f.flush(); top_maliyet += maliyet
             print(f"  {gorsel}: {len(qs)} soru · {sure:.1f} sn · ${maliyet:.4f}")

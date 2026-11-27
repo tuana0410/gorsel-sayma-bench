@@ -2,3 +2,6 @@
 gizli/
 gorseller/
 __pycache__/
+
+# HF paketi gizli soruları içerir, GitHub a GİTMEZ
+hf/yukle/

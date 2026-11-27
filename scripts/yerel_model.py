@@ -23,6 +23,7 @@ import platform
 import random
 import re
 import time
+import urllib.error
 import urllib.request
 from collections import defaultdict
 
@@ -36,8 +37,11 @@ PROMPT = ("Bu fotoğrafa bak ve soruları kısa cevapla. Sayı soruluyorsa yaln�
 def istek(yol, veri=None, zaman=600):
     req = urllib.request.Request(OLLAMA + yol, data=json.dumps(veri).encode() if veri else None,
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=zaman) as r:
-        return json.loads(r.read())
+    try:
+        with urllib.request.urlopen(req, timeout=zaman) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"Ollama hatası {e.code}: {e.read().decode(errors='ignore')[:400]}")
 
 
 def otuz_sec(sorular, n=30, tohum=42):
@@ -56,14 +60,35 @@ def otuz_sec(sorular, n=30, tohum=42):
     return secilen
 
 
-def ayristir(metin):
+def kucult(yol, uzun_kenar=1024):
+    """Büyük telefon fotoğrafları küçük modelin bağlamını (context) doldurmasın: uzun kenarı 1024 px'e indir."""
+    try:
+        from io import BytesIO
+        from PIL import Image
+    except ImportError:
+        raise SystemExit("Pillow gerekli:  pip install pillow")
+    im = Image.open(yol).convert("RGB")
+    im.thumbnail((uzun_kenar, uzun_kenar))
+    buf = BytesIO()
+    im.save(buf, format="JPEG", quality=90)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def ayristir(metin, n=None):
+    """'1. cevap' satırlarını ayıklar. Model numara yazmadıysa: tek soruda tüm metin cevaptır;
+    birden çok soruda boş olmayan satır sayısı soru sayısına eşitse sırayla eşlenir."""
     cevap = {}
     for satir in metin.splitlines():
         m = re.match(r"^\s*\**\s*(\d{1,2})\s*[.):\-–]\s*\**\s*(.*)$", satir)
         if m and m.group(1) not in cevap:
             cevap[m.group(1)] = m.group(2).replace("**", "").strip()
+    if not cevap and n:
+        satirlar = [x.strip(" *") for x in metin.splitlines() if x.strip()]
+        if n == 1 and satirlar:
+            cevap["1"] = " ".join(satirlar)
+        elif len(satirlar) == n:
+            cevap = {str(k): v for k, v in enumerate(satirlar, 1)}
     return cevap
-
 
 def donanim():
     bilgi = {"işletim sistemi": f"{platform.system()} {platform.release()}",
@@ -82,11 +107,20 @@ def main():
     ap.add_argument("--model", default="qwen2.5vl:3b")
     ap.add_argument("--gorseller", default=str(KOK / "gizli" / "gorseller"),
                     help="Fotoğraf klasörü (mümkünse orijinal fotoğraflar)")
+    ap.add_argument("--dene", action="store_true", help="yalnızca ilk fotoğraf, ham cevabı gösterir, hiçbir şey kaydetmez")
+    ap.add_argument("--goster", action="store_true", help="modelin ham cevabını ekrana bas")
+    ap.add_argument("--tumu", action="store_true",
+                    help="30 değil TÜM sorular; sonuçları gizli/sonuclar.csv'ye ekler (karşılaştırma tablosu için)")
     args = ap.parse_args()
 
     sorular = [s for s in oku(SORULAR) if s.get("dogru_cevap", "").strip() and s["puanlama"] != "rubrik"]
     liste_yolu = KOK / "gizli" / "yerel_30.txt"
-    if liste_yolu.exists():
+    if args.tumu:
+        yapilan = set()
+        if SONUCLAR.exists() and SONUCLAR.stat().st_size:
+            yapilan = {r["soru_id"] for r in oku(SONUCLAR) if r["model"] == f"ollama/{args.model}"}
+        secilen = [s for s in sorular if s["id"] not in yapilan]
+    elif liste_yolu.exists():
         idler = liste_yolu.read_text(encoding="utf-8").split()
         secilen = [s for s in sorular if s["id"] in idler]
     else:
@@ -105,6 +139,9 @@ def main():
     grup = defaultdict(list)
     for s in secilen:
         grup[s["gorsel"]].append(s)
+    if args.dene:
+        grup = dict(list(grup.items())[:1])
+        args.goster = True
 
     satirlar, toplam_sure = [], 0.0
     for gorsel, qs in grup.items():
@@ -112,21 +149,47 @@ def main():
         if not os.path.exists(yol):
             print(f"  ! {gorsel} bulunamadı, atlandı")
             continue
-        resim = base64.b64encode(open(yol, "rb").read()).decode()
+        resim = kucult(yol)
         mesaj = PROMPT + "\n".join(f"{k}. {s['soru'].strip()}" for k, s in enumerate(qs, 1))
         t0 = time.time()
-        yanit = istek("/api/chat", {"model": args.model, "stream": False,
-                                    "messages": [{"role": "user", "content": mesaj, "images": [resim]}]})
+        notu = "yerel · internet yok"
+        try:
+            yanit = istek("/api/chat", {"model": args.model, "stream": False,
+                                        "options": {"temperature": 0, "num_predict": 512, "repeat_penalty": 1.1, "num_ctx": 8192},
+                                        "messages": [{"role": "user", "content": mesaj, "images": [resim]}]})
+            metin = yanit["message"]["content"]
+        except SystemExit as e:  # küçük model döngüye girerse: o fotoğrafın soruları cevapsız (= yanlış) sayılır
+            if "400" in str(e) or "500" in str(e):
+                print(f"  ! {gorsel}: model cevap üretemedi ({str(e)[:80]}), cevapsız sayıldı")
+                metin, notu = "", "yerel · model cevap üretemedi"
+            else:
+                raise
         sure = time.time() - t0
         toplam_sure += sure
-        cevap = ayristir(yanit["message"]["content"])
+        cevap = ayristir(metin, len(qs))
+        if args.goster:
+            print("    --- ham cevap ---\n    " + (metin or "(boş)").replace("\n", "\n    "))
         for k, s in enumerate(qs, 1):
             c = cevap.get(str(k), "")
             satirlar.append({"soru_id": s["id"], "model": f"ollama/{args.model}", "cevap": c,
                              "dogru_mu": f"{puanla(s, c):.2f}", "sure_sn": f"{sure / len(qs):.2f}",
-                             "tahmini_maliyet": "0", "not": "yerel · internet yok", "elle_puan": ""})
+                             "tahmini_maliyet": "0", "not": notu, "elle_puan": ""})
         print(f"  {gorsel}: {len(qs)} soru, {sure:.1f} sn")
 
+    if args.dene:
+        return print("\n(Deneme kaydedilmedi.)")
+    if not satirlar:
+        raise SystemExit("Yapılacak soru kalmadı.")
+    if args.tumu:
+        yeni = not SONUCLAR.exists() or SONUCLAR.stat().st_size == 0
+        with open(SONUCLAR, "a", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=list(satirlar[0].keys()))
+            if yeni:
+                w.writeheader()
+            w.writerows(satirlar)
+        dogru = sum(float(r["dogru_mu"]) for r in satirlar)
+        print(f"\nollama/{args.model}: %{dogru / len(satirlar) * 100:.1f} doğru · {len(satirlar)} soru eklendi → {SONUCLAR}")
+        return
     cikti = KOK / "gizli" / "sonuclar_yerel.csv"
     with open(cikti, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(satirlar[0].keys()))

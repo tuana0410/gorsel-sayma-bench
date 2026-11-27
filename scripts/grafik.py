@@ -10,11 +10,11 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from ortak import CIKTI, MODELLER, SONUCLAR, SORULAR, oku
+from ortak import CIKTI, MODELLER, SONUCLAR, SORULAR, oku, tekrarsiz
 
 sorular = {s["id"]: s for s in oku(SORULAR)}
-satirlar = oku(SONUCLAR)
-tablo = oku(CIKTI / "skor_tablosu.csv")
+satirlar = tekrarsiz(oku(SONUCLAR))
+tablo = [r for r in oku(CIKTI / "skor_tablosu.csv") if int(r["madde"]) >= 50]  # çok az soru cevaplayan model grafiğe girmez
 kat = ["sayma", "renk_konum", "turkce_yazi"]
 etiket = ["Sayma", "Renk / konum", "Türkçe yazı"]
 
